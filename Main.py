@@ -5,7 +5,7 @@ from core.SQLuser import ask_user
 from core.SQLcreate import database
 from core.SQLcoder import sql_driver, load_model
 from core.AddUser import add_new_user
-from core.DebugLog import log_error
+from core.DebugLog import log_error, current_user
 from core.DelUser import delete_user
 from core.DelParts import delete_part
 from core.UpdParts import update_part
@@ -33,8 +33,11 @@ def print_result(result: dict | None) -> None:
     print(result)
 
 def main_menu() -> None:
+    session_user = current_user.get()
+    history = []
     llm = None
     while True:
+        current_user.set(session_user)
         print("\n--- Main Menu ---")
         print("1. Run question")
         print("2. Add product (admin only)")
@@ -72,7 +75,7 @@ def main_menu() -> None:
                     print(f"Failed to load model: {e}")
                     continue
                     
-            result = sql_driver(llm)
+            result = sql_driver(llm, history=history)
             if "error" in result:
                 print(f"Error: {result['error']}")
             else:
@@ -103,6 +106,7 @@ def main_menu() -> None:
             print("Invalid choice.")
 
 def start() -> None:
+    token = current_user.set("Unknown")
     try:
         product_schema = schema_builder()
         if not product_schema.get("ok"):
@@ -119,19 +123,12 @@ def start() -> None:
             )
             return
         auth = ask_user()
-        if isinstance(auth, dict):
-            if auth.get("ok"):
-                main_menu()
-            else:
-                msg = auth.get("error", "Login failure")
-                print(msg)
-                log_error(msg)
-            return
-        if auth:
+        if auth.get("ok"):
             main_menu()
         else:
-            print("Login failure")
-            log_error("Login failure")
+            msg = auth.get("error", "Login failure")
+            print(msg)
+            log_error(msg)
 
     except KeyboardInterrupt:
         print("\nLogging out. Goodbye!")
@@ -142,6 +139,9 @@ def start() -> None:
     except Exception as e:
         log_error(f"Unexpected error in start(): {e}")
         print(f"Unexpected error: {e}")
+
+    finally:
+        current_user.reset(token)
 
 if __name__ == '__main__':
     start()

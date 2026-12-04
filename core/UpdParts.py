@@ -7,6 +7,8 @@ from core.Connection import connect_write
 from core.DebugLog import log_error
 from core.SQLAuth import require_admin
 from core.SQLcreate import get_manufacturer_id, get_category_id
+from http import HTTPStatus
+from fastapi import HTTPException
 
 def update_part(
     product_id: int | None = None,
@@ -36,7 +38,9 @@ def update_part(
             interactive=interactive
         )
         if not auth.get("ok"):
-            return auth
+            if interactive:
+                return auth
+            raise RuntimeError("Invalid authentication response")
         if interactive:
             raw_id = input("Product id to update: ").strip()
             try:
@@ -65,10 +69,16 @@ def update_part(
             product_id = int(product_id)
 
         except (TypeError, ValueError):
-            return {"error": "Invalid product id"}
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail="Invalid product id"
+            )
 
         if product_id <= 0:
-            return {"error": "Invalid product id"}
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail="Invalid product id"
+            )
 
         requested_changes = [
             product_name,
@@ -80,11 +90,14 @@ def update_part(
         if all(value is None for value in requested_changes):
             return {"error": "Nothing to update"}
         if interactive:
-            answer = (input(f"Update product {product_id}? (y/n): ")or "").strip().lower()
+            answer = (input(f"Update product {product_id}? (y/n): ") or "").strip().lower()
             if answer != "y":
                 return {"error": "Cancelled"}
         elif not confirm:
-            return {"error": "Confirmation required"}
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail="Confirmation required"
+            )
         with connect_write() as conn:
             with conn.cursor() as cursor:
                 sets = []
@@ -113,10 +126,16 @@ def update_part(
                         price = float(price)
 
                     except (TypeError, ValueError):
-                        return {"error": "Invalid price"}
+                        raise HTTPException(
+                            status_code=HTTPStatus.BAD_REQUEST,
+                            detail="Invalid price"
+                        )
 
                     if price < 0:
-                        return {"error": "Price cannot be negative"}
+                        raise HTTPException(
+                            status_code=HTTPStatus.BAD_REQUEST,
+                            detail="Price cannot be negative"
+                        )
                     sets.append(sql.SQL("price = %s"))
                     params.append(price)
                 if not sets:
@@ -139,22 +158,33 @@ def update_part(
                 cursor.execute(update_sql, tuple(params))
                 row = cursor.fetchone()
                 if not row:
-                    return {"error": "Product not found"}
+                    raise HTTPException(
+                        status_code=HTTPStatus.NOT_FOUND,
+                        detail="Product not found"
+                    )
                 columns = [column[0] for column in cursor.description]
         return {
             "ok": True,
             "updated": dict(zip(columns, row))
         }
 
+    except HTTPException as e:
+        if interactive:
+            return {"error": e.detail}
+        raise
+
     except EOFError:
-        return {"error": "Input ended unexpectedly"}
+        if interactive:
+            return {"error": "Input ended unexpectedly"}
+        raise
 
     except KeyboardInterrupt:
-        return {"error": "Cancelled"}
-
-    except psycopg.errors.UniqueViolation:
-        return {"error": "Product number already exists for this manufacturer"}
+        if interactive:
+            return {"error": "Operation cancelled"}
+        raise
 
     except psycopg.Error as e:
-        log_error(f"Database error in update_part(): {e}")
-        return {"error": str(e)}
+        log_error(f"Database error in update_part: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise

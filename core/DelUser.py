@@ -5,6 +5,8 @@ import psycopg
 from core.SQLAuth import require_admin
 from core.DebugLog import log_error
 from core.Connection import connect_write
+from fastapi import HTTPException
+from http import HTTPStatus
 
 def delete_user(
     admin_username: str | None = None,
@@ -24,7 +26,9 @@ def delete_user(
             interactive=interactive
         )
         if not auth_check.get("ok"):
-            return auth_check
+            if interactive:
+                return auth_check
+            raise RuntimeError("Invalid authentication response")
         auth = auth_check["auth"]
         if interactive:
             while True:
@@ -52,11 +56,19 @@ def delete_user(
                     (username,)
                 )
                 if cursor.rowcount == 0:
-                    return {"error": "User not found"}
+                    raise HTTPException(
+                        status_code=HTTPStatus.NOT_FOUND,
+                        detail="User not found"
+                    )
                 return {
                     "ok": True,
                     "deleted": username
                 }
+
+    except HTTPException as e:
+        if interactive:
+            return {"error": e.detail}
+        raise
 
     except EOFError:
         return {"error": "Input ended unexpectedly"}
@@ -65,9 +77,13 @@ def delete_user(
         return {"error": "Cancelled"}
 
     except RuntimeError as e:
-        log_error(f"Error in delete_user(): {e}")
-        return {"error": str(e)}
+        log_error(f"Error in delete_user: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise
 
     except psycopg.Error as e:
-        log_error(f"Database error in delete_user(): {e}")
-        return {"error": str(e)}
+        log_error(f"Database error: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise

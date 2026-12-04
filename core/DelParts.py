@@ -5,6 +5,8 @@ import psycopg
 from core.Connection import connect_write
 from core.DebugLog import log_error
 from core.SQLAuth import require_admin
+from http import HTTPStatus
+from fastapi import HTTPException
 
 def delete_part(
     product_id: int | None = None,
@@ -24,7 +26,9 @@ def delete_part(
             interactive=interactive
         )
         if not auth.get("ok"):
-            return auth
+            if interactive:
+                return auth
+            raise RuntimeError("Invalid authentication response")
         if interactive:
             raw_id = input("Product id to delete: ").strip()
             try:
@@ -59,7 +63,10 @@ def delete_part(
                     """,(product_id,))
                 row = cursor.fetchone()
                 if not row:
-                    return {"error": "Product not found"}
+                    raise HTTPException(
+                        status_code=HTTPStatus.NOT_FOUND,
+                        detail="Product not found"
+                    )
         return {
             "ok": True,
             "deleted": {
@@ -68,13 +75,19 @@ def delete_part(
                 "product_number": row[2]
             }
         }
+    except HTTPException as e:
+        if interactive:
+            return {"error": e.detail}
+        raise
+
+    except psycopg.Error as e:
+        log_error(f"Database error in delete_part: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise
 
     except EOFError:
         return {"error": "Input ended unexpectedly"}
 
     except KeyboardInterrupt:
         return {"error": "Operation cancelled"}
-
-    except psycopg.Error as e:
-        log_error(f"Database error in delete_part(): {e}")
-        return {"error": str(e)}

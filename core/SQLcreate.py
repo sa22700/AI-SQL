@@ -7,6 +7,8 @@ from psycopg.types.json import Jsonb
 from core.Connection import connect_write
 from core.DebugLog import log_error
 from core.SQLAuth import require_admin
+from http import HTTPStatus
+from fastapi import HTTPException
 
 def get_manufacturer_id(cursor, manufacturer: str | None) -> int | None:
     manufacturer = (manufacturer or "").strip()
@@ -47,23 +49,39 @@ def insert_product(
     product_name = (product_name or "").strip()
     product_number = (product_number or "").strip() or None
     currency = (currency or "EUR").strip().upper()
-    attributes = attributes or {}
+    attributes = attributes if attributes is not None else {}
     if not product_name:
-        raise ValueError("Product name cannot be empty")
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail="Product name cannot be empty"
+        )
     if len(currency) != 3:
-        raise ValueError("Currency must contain three letters")
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail="Currency must contain three letters"
+        )
     if not isinstance(attributes, dict):
-        raise ValueError("Attributes must be a JSON object")
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail="Attributes must be a JSON object"
+        )
     parsed_price = None
     if price is not None and str(price).strip():
         try:
             parsed_price = float(price)
 
         except (TypeError, ValueError):
-            raise ValueError("Price must be a number")
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail="Price must be a number"
+            )
 
         if parsed_price < 0:
-            raise ValueError("Price cannot be negative")
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail="Price cannot be negative"
+            )
+
     manufacturer_id = get_manufacturer_id(cursor, manufacturer)
     category_id = get_category_id(cursor, category)
     cursor.execute("""
@@ -135,7 +153,9 @@ def database(
             interactive=interactive
         )
         if not auth.get("ok"):
-            return auth
+            if interactive:
+                return auth
+            raise RuntimeError("Invalid authentication response")
         inserted_products = []
         with connect_write() as conn:
             with conn.cursor() as cursor:
@@ -170,8 +190,8 @@ def database(
                                 attributes=attributes
                             )
 
-                        except ValueError as e:
-                            print(str(e))
+                        except HTTPException as e:
+                            print(e.detail)
                             continue
 
                         inserted_products.append(product)
@@ -196,18 +216,39 @@ def database(
             "products": inserted_products
         }
 
+    except HTTPException as e:
+        if interactive:
+            return {"error": e.detail}
+        raise
+
     except EOFError:
-        return {"error": "Input ended unexpectedly"}
+        if interactive:
+            return {"error": "Input ended unexpectedly"}
+        raise
 
     except KeyboardInterrupt:
-        return {"error": "Cancelled"}
+        if interactive:
+            return {"error": "Cancelled"}
+        raise
 
-    except psycopg.errors.UniqueViolation:
-        return {"error": "Product number already exists for this manufacturer"}
+    except psycopg.errors.UniqueViolation as e:
+        if interactive:
+            return {
+                "error": "Product number already exists for this manufacturer"
+            }
+
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail="Product number already exists for this manufacturer"
+        ) from e
 
     except ValueError as e:
-        return {"error": str(e)}
+        if interactive:
+            return {"error": str(e)}
+        raise
 
     except psycopg.Error as e:
-        log_error(f"Database error in database(): {e}")
-        return {"error": str(e)}
+        log_error(f"Database error in database: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise

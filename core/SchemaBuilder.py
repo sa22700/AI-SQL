@@ -57,5 +57,5 @@ def schema_builder() -> dict:
         return {"ok": True}
 
     except psycopg.Error as e:
-        log_error(f"Error creating product schema: {e}")
-        return {"error": str(e)}
+        log_error(f"Database error: {e}")
+        raise

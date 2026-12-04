@@ -7,6 +7,8 @@ from getpass import getpass
 from core.SQLAuth import require_admin
 from core.DebugLog import log_error
 from core.Connection import connect_write
+from fastapi import HTTPException
+from http import HTTPStatus
 
 def add_new_user(
     admin_username: str | None = None,
@@ -31,7 +33,9 @@ def add_new_user(
             interactive=interactive
         )
         if not auth.get("ok"):
-            return auth
+            if interactive:
+                return auth
+            raise RuntimeError("Invalid authentication response")
         with connect_write() as conn:
             with conn.cursor() as cursor:
                 if interactive:
@@ -73,18 +77,30 @@ def add_new_user(
                     new_password = new_password or ""
                     confirm_password = confirm_password or ""
                     if not new_username:
-                        return {"error": "Username cannot be empty"}
+                        raise HTTPException(
+                            status_code=HTTPStatus.BAD_REQUEST,
+                            detail="Username cannot be empty"
+                        )
                     if new_password != confirm_password:
-                        return {"error": "Passwords do not match"}
+                        raise HTTPException(
+                            status_code=HTTPStatus.BAD_REQUEST,
+                            detail="Passwords do not match"
+                        )
                     if not new_password:
-                        return {"error": "Password cannot be empty"}
+                        raise HTTPException(
+                            status_code=HTTPStatus.BAD_REQUEST,
+                            detail="Password cannot be empty"
+                        )
                     cursor.execute(
                         'SELECT 1 FROM users WHERE username = %s',
                         (new_username,)
                     )
                     row = cursor.fetchone()
                     if row:
-                        return {"error": "Username already exists"}
+                        raise HTTPException(
+                            status_code=HTTPStatus.CONFLICT,
+                            detail="Username already exists"
+                        )
                     hashed = ph.hash(new_password)
                     cursor.execute(
                         'INSERT INTO users (username, "password", is_admin) VALUES (%s, %s, %s)',
@@ -95,17 +111,37 @@ def add_new_user(
                         "username": new_username,
                         "is_admin": is_admin
                     }
+    except HTTPException as e:
+        if interactive:
+            return {"error": e.detail}
+        raise
 
     except EOFError:
-        return {"error": "Input ended unexpectedly"}
+        if interactive:
+            return {"error": "Input ended unexpectedly"}
+        raise
 
     except KeyboardInterrupt:
-        return {"error": "Operation cancelled"}
+        if interactive:
+            return {"error": "Operation cancelled"}
+        raise
 
     except RuntimeError as e:
-        log_error(f"Error in add_new_user(): {e}")
-        return {"error": str(e)}
+        log_error(f"Error in add_new_user: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise
+
+    except psycopg.errors.UniqueViolation as e:
+        if interactive:
+            return {"error": "Username already exists"}
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail="Username already exists"
+        ) from e
 
     except psycopg.Error as e:
-        log_error(f"Error in add_new_user(): {e}")
-        return {"error": str(e)}
+        log_error(f"Database error in add_new_user: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise

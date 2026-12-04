@@ -4,9 +4,11 @@
 import psycopg
 from argon2 import PasswordHasher, exceptions
 from getpass import getpass
-from core.DebugLog import log_error
+from core.DebugLog import log_error, current_user
 from core.Connection import connect_read, connect_write
 from core.CheckDB import check_users_table
+from fastapi import HTTPException
+from http import HTTPStatus
 
 def ask_user(
     username: str | None = None,
@@ -24,7 +26,9 @@ def ask_user(
     try:
         check = check_users_table()
         if "error" in check:
-            return check
+            if interactive:
+                return check
+            raise RuntimeError("Database initialization failed")
         with connect_read() as conn:
             with conn.cursor() as cursor:
                 cursor.execute("SELECT COUNT(*) FROM users")
@@ -39,14 +43,20 @@ def ask_user(
                             booth_password = getpass("Please add new password: ")
                             booth_confirm = getpass("Confirm password: ")
                             if booth_password != booth_confirm:
-                                print("Passwords do not match")
-                                continue
+                                raise HTTPException(
+                                    status_code=HTTPStatus.BAD_REQUEST,
+                                    detail="Passwords do not match"
+                                )
                             if not booth_username:
-                                print("Username cannot be empty")
-                                continue
+                                raise HTTPException(
+                                    status_code=HTTPStatus.BAD_REQUEST,
+                                    detail="Username cannot be empty"
+                                )
                             if not booth_password:
-                                print("Password cannot be empty")
-                                continue
+                                raise HTTPException(
+                                    status_code=HTTPStatus.BAD_REQUEST,
+                                    detail="Password cannot be empty"
+                                )
                             hashed = ph.hash(booth_password)
                             cursor.execute(
                                 'INSERT INTO users (username, "password", "is_admin") VALUES (%s, %s, %s);',
@@ -92,6 +102,7 @@ def ask_user(
                         stored_hash = row[0]
                         try:
                             ph.verify(stored_hash, password)
+                            current_user.set(username)
                             return {
                                 "ok": True,
                                 "username": username,
@@ -108,9 +119,15 @@ def ask_user(
 
         else:
             if not username or not str(username).strip():
-                return {"error": "Missing username"}
+                raise HTTPException(
+                    status_code=HTTPStatus.BAD_REQUEST,
+                    detail="Missing username"
+                )
             if not password:
-                return {"error": "Missing password"}
+                raise HTTPException(
+                    status_code=HTTPStatus.BAD_REQUEST,
+                    detail="Missing password"
+                )
             username = username.strip()
             with connect_read() as conn:
                 with conn.cursor() as cursor:
@@ -120,10 +137,14 @@ def ask_user(
                     )
                     row = cursor.fetchone()
             if not row:
-                return {"error": "Wrong username or password"}
+                raise HTTPException(
+                    status_code=HTTPStatus.UNAUTHORIZED,
+                    detail="Wrong username or password"
+                )
             stored_hash = row[0]
             try:
                 ph.verify(stored_hash, password)
+                current_user.set(username)
                 return {
                     "ok": True,
                     "username": username,
@@ -132,19 +153,30 @@ def ask_user(
                     }
                 }
 
-            except (
-                exceptions.VerifyMismatchError,
-                exceptions.VerificationError
-            ):
+            except exceptions.VerifyMismatchError:
                 log_error("Wrong username or password")
-                return {"error": "Wrong username or password"}
+                raise HTTPException(
+                    status_code=HTTPStatus.UNAUTHORIZED,
+                    detail="Wrong username or password"
+                )
+
+    except HTTPException as e:
+        if interactive:
+            return {"error": e.detail}
+        raise
 
     except EOFError:
-        return {"error": "Input ended unexpectedly"}
+        if interactive:
+            return {"error": "Input ended unexpectedly"}
+        raise
 
     except KeyboardInterrupt:
-        return {"error": "Cancelled"}
+        if interactive:
+            return {"error": "Cancelled"}
+        raise
 
     except psycopg.Error as e:
-        log_error(f"Error in ask_user(): {e}")
-        return {"error": str(e)}
+        log_error(f"Error in ask_user: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise

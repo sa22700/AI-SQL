@@ -18,5 +18,5 @@ def check_users_table() -> dict:
                 return {"ok": True}
 
     except psycopg.Error as e:
-        log_error(f"Error creating users table: {e}")
-        return {"error": str(e)}
+        log_error(f"Database error: {e}")
+        raise

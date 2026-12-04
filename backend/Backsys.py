@@ -23,7 +23,7 @@ from backend.Depends import verify_user, verify_admin
 from backend.Httpfail import raise_for_error
 from core.DebugLog import log_error
 
-app = FastAPI()
+app = FastAPI(debug=False, exception_handlers={Exception: raise_for_error})
 
 @app.get("/health")
 def health() -> dict:
@@ -40,7 +40,7 @@ def login(req: LoginRequest) -> dict:
 
     except Exception as e:
         log_error(str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        raise
 
 @app.post("/aisql", response_model=AskResponse)
 def aisql(req: AskRequest) -> dict:
@@ -49,7 +49,6 @@ def aisql(req: AskRequest) -> dict:
         if not hasattr(app.state, "llm"):
             app.state.llm = load_model()
         out = sql_driver(app.state.llm, question=req.question)
-        raise_for_error(out)
         return out
 
     except HTTPException:
@@ -57,7 +56,7 @@ def aisql(req: AskRequest) -> dict:
 
     except Exception as e:
         log_error(str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        raise
 
 @app.post("/add_user", response_model=AddUserResponse)
 def add_user(req: AddUserRequest) -> dict:
@@ -71,7 +70,6 @@ def add_user(req: AddUserRequest) -> dict:
             confirm_password=req.confirm_password,
             is_admin=req.is_admin
         )
-        raise_for_error(out)
         return out
 
     except HTTPException:
@@ -79,7 +77,7 @@ def add_user(req: AddUserRequest) -> dict:
 
     except Exception as e:
         log_error(str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        raise
 
 @app.post("/delete_user", response_model=DeleteUserResponse)
 def delete_user_endpoint(req: DeleteUserRequest) -> dict:
@@ -91,7 +89,6 @@ def delete_user_endpoint(req: DeleteUserRequest) -> dict:
             username=req.username_to_delete,
             confirm=req.confirm,
         )
-        raise_for_error(out)
         return out
 
     except HTTPException:
@@ -99,12 +96,9 @@ def delete_user_endpoint(req: DeleteUserRequest) -> dict:
 
     except Exception as e:
         log_error(str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        raise
 
-@app.post(
-    "/database",
-    response_model=DatabaseResponse
-)
+@app.post("/database", response_model=DatabaseResponse)
 def database_endpoint(req: DatabaseRequest) -> dict:
     try:
         verify_admin(req.username, req.password)
@@ -119,7 +113,6 @@ def database_endpoint(req: DatabaseRequest) -> dict:
             currency=req.currency,
             attributes=req.attributes
         )
-        raise_for_error(out)
         return out
 
     except HTTPException:
@@ -127,7 +120,7 @@ def database_endpoint(req: DatabaseRequest) -> dict:
 
     except Exception as e:
         log_error(str(e))
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise
 
 @app.post("/delete_part", response_model=DeletePartResponse)
 def delete_part_endpoint(req: DeletePartRequest) -> dict:
@@ -139,7 +132,6 @@ def delete_part_endpoint(req: DeletePartRequest) -> dict:
             admin_password=req.password,
             confirm=req.confirm
         )
-        raise_for_error(out)
         return out
 
     except HTTPException:
@@ -147,7 +139,7 @@ def delete_part_endpoint(req: DeletePartRequest) -> dict:
 
     except Exception as e:
         log_error(str(e))
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise
 
 @app.put("/update_part", response_model=UpdatePartResponse)
 def update_part_endpoint(req: UpdatePartRequest) -> dict:
@@ -164,7 +156,6 @@ def update_part_endpoint(req: UpdatePartRequest) -> dict:
             admin_password=req.password,
             confirm=req.confirm
         )
-        raise_for_error(out)
         return out
 
     except HTTPException:
@@ -172,7 +163,7 @@ def update_part_endpoint(req: UpdatePartRequest) -> dict:
 
     except Exception as e:
         log_error(str(e))
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise
 
 @app.put("/update_user", response_model=UpdateUserResponse)
 def update_user_endpoint(req: UpdateUserRequest) -> dict:
@@ -188,7 +179,6 @@ def update_user_endpoint(req: UpdateUserRequest) -> dict:
             admin_password=req.password,
             confirm=req.confirm,
         )
-        raise_for_error(out)
         return out
 
     except HTTPException:
@@ -196,4 +186,4 @@ def update_user_endpoint(req: UpdateUserRequest) -> dict:
 
     except Exception as e:
         log_error(str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        raise

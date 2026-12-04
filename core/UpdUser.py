@@ -8,6 +8,8 @@ from argon2 import PasswordHasher
 from core.SQLAuth import require_admin
 from core.DebugLog import log_error
 from core.Connection import connect_write
+from fastapi import HTTPException
+from http import HTTPStatus
 
 def update_user(
     target_username: str | None = None,
@@ -36,7 +38,9 @@ def update_user(
             interactive=interactive
         )
         if not auth.get("ok"):
-            return auth
+            if interactive:
+                return auth
+            raise RuntimeError("Invalid authentication response")
         auth_username = auth.get("auth", {}).get("username")
         if interactive:
             target_username = input("Username to update: ").strip()
@@ -57,8 +61,6 @@ def update_user(
             target_username = (target_username or "").strip()
             new_username = (new_username or "").strip()
             new_password = (new_password or "")
-            if confirm_password is not None:
-                confirm_password = confirm_password
         if not target_username:
             return {"error": "Missing target username"}
         if target_username == auth_username and is_admin is False:
@@ -79,10 +81,17 @@ def update_user(
             params.append(is_admin)
         if not sets:
             return {"error": "Nothing to update"}
-        if confirm and interactive:
-            answer = input(f"Update user '{target_username}' with {len(sets)} change(s)? (y/n): ").strip().lower()
+        if interactive:
+            answer = input(
+                f"Update user '{target_username}' with {len(sets)} change(s)? (y/n): "
+            ).strip().lower()
             if answer != "y":
                 return {"error": "Cancelled"}
+        elif not confirm:
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail="Confirmation required"
+            )
         with connect_write() as conn:
             with conn.cursor() as cursor:
                 params.append(target_username)
@@ -95,23 +104,43 @@ def update_user(
                 cursor.execute(update_sql, tuple(params))
                 row = cursor.fetchone()
                 if not row:
-                    return {"error": "User not found"}
+                    raise HTTPException(
+                        status_code=HTTPStatus.NOT_FOUND,
+                        detail="User not found"
+                    )
                 columns = [column[0] for column in cursor.description]
                 return {
                     "ok": True,
                     "updated": dict(zip(columns, row))
                 }
 
-    except KeyboardInterrupt:
-        return {"error": "Cancelled"}
+    except HTTPException as e:
+        if interactive:
+            return {"error": e.detail}
+        raise
 
-    except psycopg.errors.UniqueViolation:
-        return {"error": "Username already exists"}
+    except KeyboardInterrupt:
+        if interactive:
+            return {"error": "Cancelled"}
+        raise
+
+    except psycopg.errors.UniqueViolation as e:
+        if interactive:
+            return {"error": "Username already exists"}
+
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail="Username already exists"
+        ) from e
 
     except psycopg.Error as e:
-        log_error(f"Database error in update_user(): {e}")
-        return {"error": str(e)}
+        log_error(f"Database error: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise
 
     except Exception as e:
-        log_error(f"Unexpected error in update_user(): {e}")
-        return {"error": str(e)}
+        log_error(f"Unexpected error in update_user: {e}")
+        if interactive:
+            return {"error": str(e)}
+        raise
