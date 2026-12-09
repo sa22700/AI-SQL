@@ -23,6 +23,19 @@ The project was originally developed for learning and engineering thesis work an
 - Centralized error logging
 - Docker support for backend and PostgreSQL
 
+## Thesis
+
+AI-SQL was originally developed as part of a Bachelor's
+thesis in Information and Communication Technology
+at Satakunta University of Applied Sciences (SAMK).
+
+The thesis covers the design, implementation and evaluation
+of a locally operated natural language to SQL query system.
+
+The full thesis is available in Finnish:
+
+[Read the thesis on Theseus](https://urn.fi/URN:NBN:fi:amk-2026111530332)
+
 ## Project structure
 
 ```text
