@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Pirkka Toivakka
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 
 from pydantic import BaseModel, Field
 from typing import Any
@@ -12,8 +12,9 @@ class LoginResponse(BaseModel):
     ok: bool
     username: str | None = None
     error: str | None = None
+    token: str | None = None
 
-class AskRequest(LoginRequest):
+class AskRequest(BaseModel):
     question: str
 
 class AskResponse(BaseModel):

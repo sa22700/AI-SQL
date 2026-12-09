@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Pirkka Toivakka
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from http import HTTPStatus
 from fastapi import Request
 from fastapi.responses import JSONResponse

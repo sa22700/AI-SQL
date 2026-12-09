@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Pirkka Toivakka
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 
 from dataclasses import dataclass
 
@@ -7,3 +7,4 @@ from dataclasses import dataclass
 class AppState:
     username: str = ""
     password: str = ""
+    token: str = ""

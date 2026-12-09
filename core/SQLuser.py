@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Pirkka Toivakka
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Pirkka Toivakka
+# SPDX-License-Identifier: AGPL-3.0-only
 
 import psycopg
 from argon2 import PasswordHasher, exceptions
 from getpass import getpass
 from core.DebugLog import log_error, current_user
-from core.Connection import connect_read, connect_write
+from core.Connection import connect_write
 from core.CheckDB import check_users_table
 from fastapi import HTTPException
 from http import HTTPStatus
@@ -29,58 +30,43 @@ def ask_user(
             if interactive:
                 return check
             raise RuntimeError("Database initialization failed")
-        with connect_read() as conn:
+        with connect_write() as conn:
             with conn.cursor() as cursor:
                 cursor.execute("SELECT COUNT(*) FROM users")
                 user_count = cursor.fetchone()[0]
         if user_count == 0:
+            if not interactive:
+                raise HTTPException(
+                    status_code=HTTPStatus.FORBIDDEN,
+                    detail="Initial admin must be created locally"
+                )
             with connect_write() as conn:
                 with conn.cursor() as cursor:
-                    if interactive:
-                        print("User list is empty")
-                        while True:
-                            booth_username = input("Please add new username: ").strip()
-                            booth_password = getpass("Please add new password: ")
-                            booth_confirm = getpass("Confirm password: ")
-                            if booth_password != booth_confirm:
-                                raise HTTPException(
-                                    status_code=HTTPStatus.BAD_REQUEST,
-                                    detail="Passwords do not match"
-                                )
-                            if not booth_username:
-                                raise HTTPException(
-                                    status_code=HTTPStatus.BAD_REQUEST,
-                                    detail="Username cannot be empty"
-                                )
-                            if not booth_password:
-                                raise HTTPException(
-                                    status_code=HTTPStatus.BAD_REQUEST,
-                                    detail="Password cannot be empty"
-                                )
-                            hashed = ph.hash(booth_password)
-                            cursor.execute(
-                                'INSERT INTO users (username, "password", "is_admin") VALUES (%s, %s, %s);',
-                                (booth_username, hashed, True)
-                            )
-                            print(f"Username {booth_username} added.")
-                            break
-                    else:
+                    print("User list is empty")
+                    while True:
+                        booth_username = input("Please add new username: ").strip()
+                        booth_password = getpass("Please add new password: ")
+                        booth_confirm = getpass("Confirm password: ")
+
                         if booth_password != booth_confirm:
-                            return {"error": "Passwords do not match"}
+                            print("Passwords do not match")
+                            continue
                         if not booth_username:
-                            return {"error": "Username cannot be empty"}
+                            print("Username cannot be empty")
+                            continue
                         if not booth_password:
-                            return {"error": "Password cannot be empty"}
+                            print("Password cannot be empty")
+                            continue
+
                         hashed = ph.hash(booth_password)
                         cursor.execute(
-                            'INSERT INTO users (username, "password", "is_admin") VALUES (%s, %s, %s);',
+                            'INSERT INTO users (username, "password", is_admin) VALUES (%s, %s, %s);',
                             (booth_username, hashed, True)
                         )
-                        if username is None and password is None:
-                            username = booth_username
-                            password = booth_password
+                        print(f"Username {booth_username} added.")
+                        break
         if interactive:
-            with connect_read() as conn:
+            with connect_write() as conn:
                 with conn.cursor() as cursor:
                     while True:
                         username = input("Username: ").strip()
@@ -92,7 +78,7 @@ def ask_user(
                             print("Password cannot be empty")
                             continue
                         cursor.execute(
-                            'SELECT "password", is_admin FROM users WHERE username = %s',
+                            'SELECT "password", is_admin, id FROM users WHERE username = %s',
                             (username,)
                         )
                         row = cursor.fetchone()
@@ -106,7 +92,8 @@ def ask_user(
                             return {
                                 "ok": True,
                                 "username": username,
-                                "user": {"is_admin": bool(row[1])}
+                                "user": {"is_admin": bool(row[1])},
+                                "user_id": row[2],
                             }
 
                         except (
@@ -129,10 +116,10 @@ def ask_user(
                     detail="Missing password"
                 )
             username = username.strip()
-            with connect_read() as conn:
+            with connect_write() as conn:
                 with conn.cursor() as cursor:
                     cursor.execute(
-                        'SELECT "password", is_admin FROM users WHERE username = %s',
+                        'SELECT "password", is_admin, id FROM users WHERE username = %s',
                         (username,)
                     )
                     row = cursor.fetchone()
@@ -149,8 +136,8 @@ def ask_user(
                     "ok": True,
                     "username": username,
                     "user": {
-                        "is_admin": bool(row[1])
-                    }
+                        "is_admin": bool(row[1])},
+                    "user_id": row[2],
                 }
 
             except exceptions.VerifyMismatchError:

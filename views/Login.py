@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Pirkka Toivakka
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 
 import flet as ft
 from core.DebugLog import log_error
@@ -27,8 +27,14 @@ def show_login(page: ft.Page, state, api, go) -> None:
 
                 page.update()
                 return
+            data = loader.json()
+            if not data.get("ok") or not data.get("token"):
+                status_txt.value = "Login failed"
+                page.update()
+                return
             state.username = username_tf.value
             state.password = password_tf.value
+            state.token = data["token"]
             go("main menu")
 
         except Exception as ex:

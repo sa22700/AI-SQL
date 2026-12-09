@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Pirkka Toivakka
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from backend.Backbase import (
     LoginRequest, LoginResponse,
     AskRequest, AskResponse,
@@ -12,16 +12,22 @@ from backend.Backbase import (
     UpdatePartRequest, UpdatePartResponse,
     UpdateUserRequest, UpdateUserResponse
 )
-from core.SQLcoder import sql_driver, load_model
 from core.AddUser import add_new_user
 from core.SQLcreate import database
 from core.DelUser import delete_user
 from core.DelParts import delete_part
 from core.UpdParts import update_part
 from core.UpdUser import update_user
-from backend.Depends import verify_user, verify_admin
+from backend.Depends import verify_user, verify_admin, get_session_token, run_sql
 from backend.Httpfail import raise_for_error
 from core.DebugLog import log_error
+from core.SQLAuth import create_session, verify_session, delete_session
+import json
+from queue import Queue
+from threading import Thread
+from contextvars import copy_context
+from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
 
 app = FastAPI(debug=False, exception_handlers={Exception: raise_for_error})
 
@@ -33,6 +39,7 @@ def health() -> dict:
 def login(req: LoginRequest) -> dict:
     try:
         out = verify_user(req.username, req.password)
+        out["token"] = create_session(out["user_id"])
         return out
 
     except HTTPException:
@@ -41,15 +48,16 @@ def login(req: LoginRequest) -> dict:
     except Exception as e:
         log_error(str(e))
         raise
+
+@app.post("/logout")
+def logout(token: str = Depends(get_session_token)) -> dict:
+    return delete_session(token)
 
 @app.post("/aisql", response_model=AskResponse)
-def aisql(req: AskRequest) -> dict:
+def aisql(req: AskRequest, token: str = Depends(get_session_token)) -> dict:
     try:
-        verify_user(req.username, req.password)
-        if not hasattr(app.state, "llm"):
-            app.state.llm = load_model()
-        out = sql_driver(app.state.llm, question=req.question)
-        return out
+        verify_session(token)
+        return run_sql(req.question)
 
     except HTTPException:
         raise
@@ -57,6 +65,45 @@ def aisql(req: AskRequest) -> dict:
     except Exception as e:
         log_error(str(e))
         raise
+
+@app.post("/aisql/stream")
+def aisql_stream(req: AskRequest,token: str = Depends(get_session_token)) -> StreamingResponse:
+    verify_session(token)
+    if not req.question.strip():
+        raise HTTPException(400, "Question cannot be empty")
+    events = Queue()
+    context = copy_context()
+
+    def send(event, data):
+        events.put(json.dumps({
+            "event": event,
+            "data": jsonable_encoder(data)
+        }, ensure_ascii=False, allow_nan=False) + "\n")
+
+    def generate():
+        try:
+            result = run_sql(req.question, send)
+            send("result", AskResponse(**result))
+
+        except HTTPException as e:
+            send("error", e.detail)
+
+        except Exception as e:
+            log_error(str(e))
+            send("error", "Internal server error")
+
+        finally:
+            events.put(None)
+
+    def stream():
+        Thread(target=context.run, args=(generate,)).start()
+        for event in iter(events.get, None):
+            yield event
+    return StreamingResponse(
+        stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store"}
+    )
 
 @app.post("/add_user", response_model=AddUserResponse)
 def add_user(req: AddUserRequest) -> dict:

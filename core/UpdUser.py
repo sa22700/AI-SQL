@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Pirkka Toivakka
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 
 import psycopg
 from psycopg import sql
@@ -109,6 +109,11 @@ def update_user(
                         detail="User not found"
                     )
                 columns = [column[0] for column in cursor.description]
+                if new_password:
+                    cursor.execute(
+                        "DELETE FROM sessions WHERE user_id = %s",
+                        (row[0],)
+                    )
                 return {
                     "ok": True,
                     "updated": dict(zip(columns, row))

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Pirkka Toivakka
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 
 from core.SQLuser import ask_user
 from core.SQLcreate import database
@@ -31,6 +31,14 @@ def print_result(result: dict | None) -> None:
                 print(f"{key}: {value}")
         return
     print(result)
+
+def cli_event(event: str, text: str) -> None:
+    if event == "start":
+        print("\nGenerating SQL:\n", flush=True)
+    elif event == "delta":
+        print(text, end="", flush=True)
+    elif event == "discard":
+        print("\nSQL discarded.", flush=True)
 
 def main_menu() -> None:
     session_user = current_user.get()
@@ -74,12 +82,16 @@ def main_menu() -> None:
                     log_error(f"Failed to load model: {e}")
                     print(f"Failed to load model: {e}")
                     continue
-                    
-            result = sql_driver(llm, history=history)
+
+            result = sql_driver(
+                llm,
+                history=history,
+                on_event=cli_event
+            )
+            print()
             if "error" in result:
                 print(f"Error: {result['error']}")
             else:
-                print(result["sql"])
                 print(clean_rows(result.get("rows", [])))
         elif choice == 2:
             result = database()

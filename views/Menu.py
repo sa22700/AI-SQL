@@ -1,16 +1,26 @@
 # SPDX-FileCopyrightText: 2026 Pirkka Toivakka
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 
 import flet as ft
+from core.DebugLog import log_error
 
 def show_page(page: ft.Page, state, api, go) -> None:
     page.clean()
     status_txt = ft.Text("")
 
     async def logout_click(e) -> None:
-        state.username = ""
-        state.password = ""
-        go("login")
+        try:
+            response = await api.logout(state.token)
+            response.raise_for_status()
+
+        except Exception as ex:
+            log_error(f"Logout failed: {ex}")
+
+        finally:
+            state.username = ""
+            state.password = ""
+            state.token = ""
+            go("login")
 
     async def exit_click(e) -> None:
         await page.window.destroy()
