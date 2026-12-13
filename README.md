@@ -1,27 +1,428 @@
 # AI-SQL
 
-AI-SQL is a local natural language to SQL prototype. It uses a local Large Language Model (LLM) to generate PostgreSQL `SELECT` queries from natural language questions.
+![License](https://img.shields.io/badge/License-AGPL_v3-blue)
+![Language](https://img.shields.io/badge/Language-Python-3776AB)
+![Database](https://img.shields.io/badge/Database-PostgreSQL-4169E1)
+![Backend](https://img.shields.io/badge/Backend-FastAPI-009688)
+![Status](https://img.shields.io/badge/Status-Experimental-yellow)
 
-The project was originally developed for learning and engineering thesis work and continues to be developed as an open-source project. It is not production ready.
+## Overview
+
+AI-SQL is an open-source natural language query system
+for PostgreSQL databases.
+
+The system uses a locally running Large Language Model (LLM)
+to convert natural language questions into executable
+PostgreSQL SELECT queries.
+
+Database schemas and JSONB attributes are discovered dynamically,
+allowing the system to generate queries based on the available
+database structure without manually maintained schema files.
+
+AI-SQL operates without external AI services or cloud-based
+language model APIs.
+
+The project was originally developed as part of a Bachelor's
+thesis in Information and Communication Technology and continues
+to be developed as an open-source project.
 
 ## Features
 
-- Local LLM-based SQL generation
-- PostgreSQL database
+- Natural language to SQL query generation
+- Local language model execution
 - Dynamic database schema discovery
 - Dynamic JSONB attribute discovery
 - Real-time SQL generation streaming
 - Automatic SQL error correction
-- Command-line interface (CLI)
-- FastAPI backend
-- Flet graphical user interface (GUI)
-- Token-based session authentication for SQL queries
-- Admin-only user and database management
+- SQL validation and read-only query execution
+- Separate read and write database connections
+- Token-based session authentication
+- User authentication and authorization
 - Argon2 password hashing
-- Basic SQL validation
-- Read-only SQL query execution
-- Centralized error logging
-- Docker support for backend and PostgreSQL
+- Product and database management
+- User management
+- Command-line interface (CLI)
+- FastAPI REST API
+- Flet graphical user interface (GUI)
+- GPU acceleration when supported
+- Optional Docker Compose setup for PostgreSQL
+- Error handling and logging
+- Environment-based configuration
+
+## Architecture
+
+AI-SQL consists of three main components:
+
+- Command-line interface
+- REST API backend
+- Graphical user interface
+
+The core application logic is shared between the CLI
+and backend.
+
+```mermaid
+flowchart TD
+    GUI[Flet GUI] --> API[FastAPI Backend]
+    CLI[Command Line Interface] --> CORE[AI-SQL Core]
+    API --> CORE
+    CORE --> CONTEXT[Database Schema Discovery]
+    CONTEXT --> READ[Read-only Connection]
+    CONTEXT --> LLM[Local Language Model]
+    LLM --> VALIDATION[SQL Validation]
+    VALIDATION --> READ
+    CORE --> WRITE[Write Connection]
+    READ --> DB[(PostgreSQL)]
+    WRITE --> DB
+```
+
+## Technology Stack
+
+| Technology | Purpose |
+|------------|---------|
+| Python | Application development |
+| PostgreSQL | Relational database |
+| JSONB | Structured document storage |
+| Psycopg | PostgreSQL connectivity |
+| llama.cpp | Local language model inference |
+| GGUF | Language model format |
+| FastAPI | REST API backend |
+| Uvicorn | ASGI server |
+| Pydantic | Data validation |
+| Flet | Graphical user interface |
+| HTTPX | HTTP client |
+| NDJSON | Streaming data format |
+| Argon2 | Password hashing |
+| python-dotenv | Environment configuration |
+| Docker Compose | Optional local PostgreSQL service |
+
+## Project Structure
+
+```text
+AI-SQL/
+├── backend/                 REST API and request validation
+├── core/                    Core application logic
+├── ui/                      User interface components
+├── views/                   Graphical user interface views
+├── logs/                    Logging and prompt files
+├── Main.py                  Command-line interface
+├── Window.py                Graphical interface entry point
+├── BackendRun.py            FastAPI entry point
+├── docker-compose.yaml      Optional PostgreSQL container
+├── requirements.txt         Python dependencies
+├── LICENSE                  Software license
+└── README.md                Project documentation
+```
+
+## Requirements
+
+- Python 3.11 or newer
+- Running PostgreSQL server
+- Compatible GGUF language model
+- Sufficient RAM or GPU memory for model execution
+- Docker and Docker Compose only if running PostgreSQL in a container
+
+GPU acceleration is optional and depends on the hardware,
+drivers and installed llama-cpp-python build.
+
+The language model must be obtained separately and remains
+subject to its own licensing terms.
+
+## Installation
+
+Create a Python virtual environment:
+
+```bash
+python3 -m venv .venv
+```
+
+Activate the virtual environment:
+
+```bash
+source .venv/bin/activate
+```
+
+Install the required Python packages:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+## Configuration
+
+Create a `.env` file in the project root and replace the example values:
+
+```env
+# Needed only for the optional PostgreSQL container
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=replace_with_postgres_password
+
+DB_HOST=127.0.0.1
+DB_PORT=5432
+DB_NAME=aisql
+DB_READ_USER=ai_read
+DB_READ_PASS=replace_with_read_password
+DB_WRITE_USER=ai_write
+DB_WRITE_PASS=replace_with_write_password
+
+LLM_MODEL=/path/to/model.gguf
+SQL_PROMPT=logs/sql_prompt.txt
+ERROR_LOG=logs/error.log
+
+UVICORN_APP=backend.Backsys:app
+UVICORN_HOST=127.0.0.1
+UVICORN_PORT=8000
+UVICORN_LOG_LEVEL=info
+API_BASE=http://127.0.0.1:8000
+```
+
+Use a writable path for `ERROR_LOG`. Do not commit `.env` or database passwords.
+
+## Running the Application
+
+Run the Python commands from the project root with the virtual environment active.
+
+### 1. Start PostgreSQL
+
+Use an existing PostgreSQL server or start a local one with Docker Compose. Compose runs **PostgreSQL only**.
+
+For a fresh Docker setup, replace `Your_Postgresql_DB` in `docker-compose.yaml` with the same name as `DB_NAME` before the first start. The container publishes PostgreSQL on `127.0.0.1:5432`.
+
+```bash
+docker compose up -d postgres
+docker compose ps postgres
+```
+
+Before starting AI-SQL, provision the `ai_read` and `ai_write` login roles in PostgreSQL and make sure both can connect to the configured database. The application creates the tables, not these roles. The write role needs `USAGE` and `CREATE` on the `public` schema for a fresh database and must own the application tables or have the necessary privileges to manage them. The read role needs `USAGE` on `public`; startup grants it `SELECT` on the catalogue tables. Use an existing database’s real connection settings if you skip Compose.
+
+### 2. Create the first application administrator
+
+```bash
+python Main.py
+```
+
+If the application has no users, the CLI prompts you to create the first administrator. This is an application account, not a PostgreSQL role. If you only want the CLI, no FastAPI backend is required.
+
+### 3. Start FastAPI and the graphical interface
+
+```bash
+python BackendRun.py
+```
+
+Check [backend health](http://127.0.0.1:8000/health) or open the [interactive API docs](http://127.0.0.1:8000/docs). Leave the backend running.
+
+In another terminal, with the virtual environment active:
+
+```bash
+python Window.py
+```
+
+For the browser-based interface, use `flet run --web Window.py` instead.
+
+## Query Examples
+
+AI-SQL converts natural language questions into PostgreSQL
+SELECT queries.
+
+The following examples assume that the corresponding tables
+and columns exist in the database.
+
+### Show all products
+
+Question:
+
+```text
+Show all products.
+```
+
+Example generated SQL:
+
+```sql
+SELECT * FROM products;
+```
+
+### Find products by price
+
+Question:
+
+```text
+Find products that cost less than 100 euros.
+```
+
+Example generated SQL:
+
+```sql
+SELECT *
+FROM products
+WHERE price < 100;
+```
+
+### Find available products
+
+Question:
+
+```text
+Find products with more than 10 items in stock.
+```
+
+Example generated SQL:
+
+```sql
+SELECT *
+FROM products
+WHERE stock > 10;
+```
+
+### Count products
+
+Question:
+
+```text
+How many products are stored in the database?
+```
+
+Example generated SQL:
+
+```sql
+SELECT COUNT(*)
+FROM products;
+```
+
+### Calculate average price
+
+Question:
+
+```text
+What is the average product price?
+```
+
+Example generated SQL:
+
+```sql
+SELECT AVG(price)
+FROM products;
+```
+
+Actual generated queries depend on the database schema,
+available columns and the selected language model.
+
+## API Endpoints
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/health` | Backend health check |
+| POST | `/login` | User authentication |
+| POST | `/logout` | Session termination |
+| POST | `/aisql` | Natural language query |
+| POST | `/aisql/stream` | Streaming query generation |
+| POST | `/add_user` | Create user |
+| POST | `/delete_user` | Delete user |
+| PUT | `/update_user` | Update user |
+| POST | `/database` | Add product |
+| POST | `/delete_part` | Delete product |
+| PUT | `/update_part` | Update product |
+
+The query and logout endpoints require a valid Bearer
+session token.
+
+Administration endpoints require administrator authorization.
+
+The streaming endpoint uses newline-delimited JSON (NDJSON)
+to deliver generated SQL and query results.
+
+Interactive API documentation:
+
+```text
+http://localhost:8000/docs
+```
+
+## Security
+
+AI-SQL is designed to restrict AI-generated queries
+to read-only database operations.
+
+Security mechanisms include:
+
+- Separate read and write database connections
+- SQL query validation
+- SELECT-only query restriction
+- Read-only database transactions
+- Token-based session authentication
+- User authentication
+- Administrator authorization
+- Argon2 password hashing
+- API request validation
+- Environment-based credential management
+- Error handling and logging
+
+Database modification operations are handled separately
+from AI-generated queries.
+
+Database permissions must be configured correctly on the
+PostgreSQL server. Application-level validation alone should
+not be considered a complete security boundary.
+
+Additional security measures, including HTTPS, stronger
+SQL validation and database resource limits, should be
+implemented before production use.
+
+## Privacy
+
+Language model inference is performed locally.
+
+AI-SQL does not require external language model APIs
+or cloud-based AI services.
+
+Database connections may use local or remote PostgreSQL servers,
+depending on the configured connection settings.
+
+The database schema and user questions are processed by the
+locally configured language model.
+
+## Limitations
+
+AI-SQL is currently an experimental prototype.
+
+Current limitations include:
+
+- PostgreSQL is the currently supported database system.
+- AI-generated queries are restricted to SELECT operations.
+- Query accuracy depends on the selected language model.
+- Complex database schemas may reduce query accuracy.
+- Performance depends on hardware, model size and database size.
+- Generated queries may be syntactically valid but semantically
+  incorrect.
+- Automatic SQL error correction does not guarantee
+  semantically correct results.
+- Additional security and resource limitations are required
+  for production environments.
+
+The project has not been validated for production use.
+
+## Troubleshooting
+
+If the application does not operate correctly, verify:
+
+- PostgreSQL connectivity and database permissions.
+- Environment variable configuration.
+- Language model and prompt file paths.
+- Available RAM or GPU memory.
+- Backend availability.
+- The terminal running `BackendRun.py` and the file set in `ERROR_LOG`.
+
+If PostgreSQL is running in Compose, check its logs with `docker compose logs postgres`.
+
+Check backend availability:
+
+```text
+http://localhost:8000/health
+```
+
+If graphical rendering problems occur on Linux under Wayland,
+try starting the interface using X11:
+
+```bash
+GDK_BACKEND=x11 python Window.py
+```
 
 ## Thesis
 
@@ -36,366 +437,43 @@ The full thesis is available in Finnish:
 
 [Read the thesis on Theseus](https://urn.fi/URN:NBN:fi:amk-2026111530332)
 
-## Project structure
+## Related Projects
 
-```text
-backend/              FastAPI backend
-core/                 Main application logic
-ui/                   API client, state and utilities
-views/                Flet user interface views
-logs/                 Logging and prompt files
-Dockerfile
-docker-compose.yaml
-Main.py               Command-line interface
-Window.py             Graphical user interface
-requirements.txt
-third_party_licenses.md
-LICENSE
-README.md
-```
+AI-NoSQL is a companion project that applies similar
+architectural principles to document-oriented NoSQL
+databases using MongoDB.
 
-## Requirements
+Both projects focus on locally operated natural language
+database query generation without external AI services.
 
-- Python 3.11 or newer
-- PostgreSQL
-- Docker and Docker Compose for containerized deployment
-- Local GGUF model file
+## Contributing
 
-The project uses `llama-cpp-python` for local language model inference.
+Contributions, bug reports and improvement suggestions
+are welcome.
 
-The model location is defined using the `LLM_MODEL` environment variable.
+Contributions should follow the existing project architecture
+and maintain its security and licensing principles.
 
-Example:
+## Third-party Licenses
 
-```bash
-export LLM_MODEL=/path/to/model.gguf
-```
-
-The model file may not be included in the repository because of its size and separate licensing terms.
-
-GPU acceleration is supported when compatible hardware, drivers and dependencies are available.
-
-## Environment variables
-
-The required environment variables can be defined either in a `.env` file or exported from the shell, for example from `~/.bashrc`.
-
-Database and application configuration:
-
-```text
-POSTGRES_USER
-POSTGRES_PASSWORD
-DB_HOST
-DB_PORT
-DB_NAME
-DB_READ_USER
-DB_READ_PASS
-DB_WRITE_USER
-DB_WRITE_PASS
-LLM_MODEL
-API_BASE
-```
-
-Example for `~/.bashrc`:
-
-```bash
-export POSTGRES_USER=postgres
-export POSTGRES_PASSWORD=your_password
-
-export DB_HOST=localhost
-export DB_PORT=5432
-export DB_NAME=aisql
-
-export DB_READ_USER=ai_read
-export DB_READ_PASS=your_password
-
-export DB_WRITE_USER=ai_write
-export DB_WRITE_PASS=your_password
-
-export LLM_MODEL=/path/to/model.gguf
-export API_BASE=http://localhost:8000
-```
-
-After editing `~/.bashrc`, reload it:
-
-```bash
-source ~/.bashrc
-```
-
-Separate PostgreSQL users should be configured for read and write operations.
-
-Additional environment variables may be required for backend configuration, SQL prompts and error logging.
-
-When using Docker, database addresses and file paths must match the container configuration.
-
-Do not commit passwords or other sensitive configuration values to version control.
-
-## Start backend and database
-
-Start PostgreSQL and the FastAPI backend:
-
-```bash
-docker compose up --build
-```
-
-Default backend address:
-
-```text
-http://localhost:8000
-```
-
-Health check:
-
-```text
-http://localhost:8000/health
-```
-
-Expected response:
-
-```json
-{
-  "ok": true
-}
-```
-
-API documentation:
-
-```text
-http://localhost:8000/docs
-```
-
-## Create the first admin user
-
-Create the first user inside the backend container:
-
-```bash
-docker compose exec backend python Main.py
-```
-
-If there are no users in the database, the program asks you to create the first user. The first user becomes an admin user.
-
-After the user has been created, you can log in from the Flet user interface.
-
-## Start the command-line interface
-
-The CLI can also be started directly:
-
-```bash
-python3 Main.py
-```
-
-The CLI does not require the FastAPI backend but requires a working PostgreSQL connection and the necessary environment variables.
-
-## Start the user interface
-
-Create and activate a virtual environment:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-Start the Flet UI:
-
-```bash
-export API_BASE=http://localhost:8000
-python3 Window.py
-```
-
-On Windows PowerShell:
-
-```powershell
-$env:API_BASE="http://localhost:8000"
-python Window.py
-```
-
-If rendering problems occur on Linux under Wayland, try:
-
-```bash
-GDK_BACKEND=x11 python3 Window.py
-```
-
-The interface can also be started in a web browser:
-
-```bash
-flet run --web Window.py
-```
-
-## Basic usage
-
-1. Configure the environment variables.
-2. Start the backend and PostgreSQL.
-3. Create the first admin user.
-4. Start the Flet UI.
-5. Log in.
-6. Add products from the `Database` view.
-7. Ask a natural language question from the `Query` view.
-
-Example row format in the `Database` view:
-
-```text
-product_name;product_number;category;manufacturer;price
-```
-
-Example products:
-
-```text
-Brake pad;BP-100;brake;Bosch;29.90
-Oil filter;OF-200;filter;Mann;12.50
-Spark plug;SP-300;engine;NGK;8.90
-```
-
-Example questions:
-
-```text
-Show all products where category is brake.
-Find all products manufactured by Bosch.
-Show products with a price greater than 50 euros.
-How many products are stored in the database?
-```
-
-The generated SQL is displayed in real time, followed by the database results.
-
-## API endpoints
-
-```text
-GET  /health
-POST /login
-POST /logout
-POST /aisql
-POST /aisql/stream
-POST /add_user
-POST /delete_user
-POST /database
-POST /delete_part
-PUT  /update_part
-PUT  /update_user
-```
-
-The `/aisql`, `/aisql/stream` and `/logout` endpoints require a valid Bearer session token.
-
-The `/aisql/stream` endpoint uses newline-delimited JSON (NDJSON) to deliver generated SQL and query results.
-
-Administration endpoints require administrator credentials.
-
-## Important files
-
-```text
-core/SQLcoder.py
-core/SchemaBuilder.py
-core/Connection.py
-core/SQLAuth.py
-core/DebugLog.py
-```
-
-`SQLcoder.py` handles SQL generation, validation and automatic error correction.
-
-`SchemaBuilder.py` handles database schema management and dynamic schema discovery.
-
-`Connection.py` handles PostgreSQL connections.
-
-`SQLAuth.py` handles session authentication.
-
-`DebugLog.py` handles centralized error logging.
-
-The SQL prompt file defines the SQL generation instructions for the LLM.
-
-The database schema and JSONB attributes are discovered dynamically from PostgreSQL. A manually maintained `schema.json` file is no longer required.
-
-## Security notes
-
-This project includes basic security features:
-
-- Passwords are hashed with Argon2.
-- Admin actions require administrator rights.
-- SQL query endpoints require valid session tokens.
-- Separate database read and write connections are used.
-- Generated SQL is executed in a read-only database transaction.
-- Generated SQL must start with `SELECT`.
-- API request data is validated.
-- Application errors are logged centrally.
-
-These mechanisms do not guarantee complete database security. Generated queries may access information permitted by the configured database role.
-
-Additional security measures, including HTTPS, stronger SQL validation and resource limits, should be implemented before production use or processing sensitive data.
-
-## Troubleshooting
-
-### Backend does not start
-
-Check that PostgreSQL and Docker are running and that the required environment variables are available:
-
-```bash
-echo "$DB_HOST"
-echo "$DB_READ_USER"
-echo "$DB_WRITE_USER"
-echo "$LLM_MODEL"
-```
-
-Check backend logs:
-
-```bash
-docker compose logs backend
-```
-
-### SQL generation does not work
-
-Check that the configured GGUF model and SQL prompt file exist.
-
-Also verify PostgreSQL connectivity and available RAM or VRAM.
-
-When using Docker, make sure the configured model path is accessible from inside the container.
-
-### UI cannot connect to backend
-
-Check that the backend is running:
-
-```text
-http://localhost:8000/health
-```
-
-Then check that `API_BASE` is set correctly:
-
-```bash
-export API_BASE=http://localhost:8000
-```
-
-### Login does not work
-
-Verify that the user exists and that the supplied credentials are correct.
-
-If necessary, create the first admin user:
-
-```bash
-docker compose exec backend python Main.py
-```
-
-### Streaming request times out
-
-Model loading, long prompts or concurrent requests may delay the response.
-
-Check backend logs and adjust the HTTP client timeout if necessary.
-
-## Third-party licenses
-
-Third-party libraries and external language models remain subject to their respective licenses.
-
-See [third_party_licenses.md](third_party_licenses.md) for additional information.
+Third-party dependencies and AI models retain
+their respective licenses.
 
 ## License
 
-Copyright © 2026 Pirkka Toivakka.
+Copyright (C) 2026 Pirkka Toivakka.
 
-AI-SQL is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only).
+AI-SQL is licensed under the GNU Affero General Public
+License, Version 3.0 (AGPL-3.0-only).
 
-This software may be used, modified and distributed, including for commercial purposes, provided that the terms of the license are followed.
+This software may be used, modified and distributed,
+including for commercial purposes, provided that
+the terms of the license are followed.
 
-Modified versions that interact with users remotely through a computer network must prominently offer those users access to the Corresponding Source of the modified version at no charge, in accordance with Section 13 of the AGPLv3.
+Modified versions that interact with users remotely
+through a computer network must offer those users
+access to the Corresponding Source at no charge,
+in accordance with Section 13 of the AGPLv3.
 
 See the [LICENSE](LICENSE) file for the full license text.
 
