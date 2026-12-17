@@ -29,6 +29,7 @@ def generate_sql(
     llm: Llama,
     messages: list,
     prompt: str,
+    allowed_tables: set[str],
     expected_status: str | None = None,
     on_event=None
 ) -> tuple[str, str]:
@@ -77,11 +78,9 @@ def generate_sql(
                 raise RuntimeError("Invalid conversation status")
             if expected_status and status != expected_status:
                 raise RuntimeError("Conversation status changed")
-            sql_query = clean_sql(sql_text)
+            sql_query = clean_sql(sql_text, allowed_tables)
             if not sql_query:
                 raise RuntimeError("Model did not return valid SQL")
-            if not sql_query.lstrip().casefold().startswith("select "):
-                raise RuntimeError("Only SELECT queries are allowed")
             return status, sql_query
 
         except Exception as e:
@@ -121,7 +120,7 @@ def sql_driver(
             prompt = file.read().strip()
         if not prompt:
             raise RuntimeError("SQL prompt file is empty")
-        context = schema_reader()
+        context, allowed_tables = schema_reader()
         if not context:
             raise RuntimeError("Database schema is empty")
         conversation = ""
@@ -166,6 +165,7 @@ def sql_driver(
                     llm,
                     generated_messages,
                     generated_prompt,
+                    allowed_tables,
                     conversation_status,
                     on_event,
                 )
@@ -177,13 +177,11 @@ def sql_driver(
                         columns = [description[0] for description in cursor.description]
                         rows = [list(row) for row in cursor.fetchall()]
                 if history is not None:
-                    if conversation_status == "NEW":
-                        history.clear()
-                    history.append({
+                    history[:] = [{
                         "question": question,
                         "sql": sql_query,
                         "status": conversation_status
-                    })
+                    }]
                 return {
                     "sql": sql_query,
                     "columns": columns,

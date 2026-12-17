@@ -2,8 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import psycopg
+from psycopg import sql
 from core.Connection import connect_write, connect_read
 from core.DebugLog import log_error
+
+EXCLUDED_TABLES = {
+    "users",
+    "sessions"
+}
 
 def schema_builder() -> dict:
     try:
@@ -64,32 +70,39 @@ def schema_builder() -> dict:
         log_error(f"Database error: {e}")
         raise
 
-def attribute_reader(cursor) -> str:
+def attribute_reader(cursor, table: str, column: str) -> str:
     attributes = []
     cursor.execute(
-        "SELECT DISTINCT key, jsonb_typeof(value) AS data_type "
-        "FROM public.products,"
-        "jsonb_each("
-        "CASE "
-        "WHEN jsonb_typeof(attributes) = 'object' "
-        "THEN attributes "
-        "ELSE '{}'::jsonb "
-        "END"
-        ") "
-        "ORDER BY key, data_type;"
+        sql.SQL(
+            "SELECT DISTINCT j.key, jsonb_typeof(j.value) "
+            "FROM {} AS t "
+            "CROSS JOIN LATERAL jsonb_each("
+            "CASE "
+            "WHEN jsonb_typeof(t.{}) = 'object' "
+            "THEN t.{} "
+            "ELSE '{{}}'::jsonb "
+            "END"
+            ") AS j "
+            "ORDER BY 1, 2;"
+        ).format(
+            sql.Identifier("public", table),
+            sql.Identifier(column),
+            sql.Identifier(column)
+        )
     )
     for key, data_type in cursor.fetchall():
         attributes.append(f"{key}: {data_type}")
     return "\n".join(attributes)
 
-def schema_reader() -> str:
+def schema_reader() -> tuple[str, set[str]]:
     context = []
-    tables = ["manufacturers", "categories", "products"]
     with connect_read() as conn:
         conn.read_only = True
         with conn.cursor() as cursor:
+            tables = table_reader(cursor)
             for table in tables:
                 context.append(f"\nTable: {table}")
+                jsonb_columns = []
                 cursor.execute(
                     "SELECT column_name, data_type, is_nullable "
                     "FROM information_schema.columns "
@@ -102,14 +115,38 @@ def schema_reader() -> str:
                         context.append(f"{column}: {data_type} NOT NULL")
                     else:
                         context.append(f"{column}: {data_type}")
+                    if data_type == "jsonb":
+                        jsonb_columns.append(column)
                 cursor.execute(
                     "SELECT pg_get_constraintdef(oid) "
                     "FROM pg_constraint "
                     "WHERE conrelid = CAST(%s AS regclass) "
-                    "ORDER BY conname;", (f"public.{table}",)
+                    "ORDER BY conname;",
+                    (sql.Identifier("public", table).as_string(conn),)
                 )
                 for constraint in cursor.fetchall():
                     context.append(constraint[0])
-            context.append("\nJSONB attributes:")
-            context.append(attribute_reader(cursor))
-    return "\n".join(context)
+                for column in jsonb_columns:
+                    attributes = attribute_reader(cursor, table, column)
+                    if attributes:
+                        context.append(f"\nJSONB {table}.{column}:")
+                        context.append(attributes)
+    return "\n".join(context), set(tables)
+
+def table_reader(cursor) -> list[str]:
+    cursor.execute(
+        "SELECT c.relname "
+        "FROM pg_catalog.pg_class c "
+        "JOIN pg_catalog.pg_namespace n "
+        "ON n.oid = c.relnamespace "
+        "WHERE n.nspname = 'public' "
+        "AND c.relkind IN ('r', 'p') "
+        "AND NOT c.relispartition "
+        "AND has_table_privilege(c.oid, 'SELECT') "
+        "ORDER BY c.relname;"
+    )
+
+    return [
+        row[0] for row in cursor.fetchall()
+        if row[0] not in EXCLUDED_TABLES
+    ]
